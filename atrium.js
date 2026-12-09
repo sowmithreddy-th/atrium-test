@@ -9556,16 +9556,20 @@ function createAccounts(deps) {
     hasPassword: /* @__PURE__ */ __name(async (member) => await store.getPasswordHash(member) !== void 0, "hasPassword"),
     /**
      * Creates a single-use link with which a member chooses their password, replacing any earlier
-     * one. The secret is returned once and stored hashed.
+     * one. The secret is returned once and stored hashed. `by` is the administrator who made it, left
+     * out when the server's command line did; the member sees it on their own page.
      */
-    async createLink(member) {
+    async createLink(member, by) {
       await requireMember(member);
       const token = LINK_PREFIX + secret();
       const createdAt = now();
       const expiresAt = new Date(createdAt.getTime() + SIGN_IN_LINK_TTL);
       await store.replaceSignInLink({ hash: hash(token), member, createdAt, expiresAt });
+      await store.addAccountEvent({ member, kind: "link-made", by, at: createdAt });
       return { token, expiresAt };
     },
+    /** What happened to a member's sign-in, newest first: links made for them and used. */
+    events: /* @__PURE__ */ __name((member, limit3 = 20) => store.listAccountEvents(member, limit3), "events"),
     /** Who a link is for, without using it: undefined once it expired or was used. */
     peekLink: linkMember,
     /**
@@ -9586,6 +9590,7 @@ function createAccounts(deps) {
         throw new AtriumError("not_found", "This link has expired or was already used.");
       }
       await setPassword(member, password);
+      await store.addAccountEvent({ member: member.id, kind: "password-set-with-link", at: now() });
       await store.deleteWebSessionsOf(member.id);
       return member.id;
     }
@@ -34248,21 +34253,7 @@ function copyButton(id, label = "Copy") {
 __name(copyButton, "copyButton");
 
 // ../server/dist/account/assistants.js
-var KEY_TOOLS = ["claude-code", "cursor", "vscode", "other"];
-function keyTool(value) {
-  return KEY_TOOLS.includes(value ?? "") ? value : "other";
-}
-__name(keyTool, "keyTool");
 var TRY_IT = '<p class="hint">To check it works, ask it: \u201CRemember that I\u2019m vegetarian.\u201D The fact appears under <strong>Your memories</strong> on your page.</p>';
-function keyToolLabel(tool) {
-  return tool === "other" ? void 0 : KEY_TOOL_NAMES[tool];
-}
-__name(keyToolLabel, "keyToolLabel");
-var KEY_TOOL_NAMES = {
-  "claude-code": "Claude Code",
-  cursor: "Cursor",
-  vscode: "VS Code"
-};
 var CHATGPT_INSTRUCTIONS = "Atrium is my memory, connected in ChatGPT as the Atrium app. Use it in every chat without being asked. 1) Whenever I ask you to remember something about me, or mention anything lasting about me or my life, even in passing (my work, home, a move or a new city, partner, family and friends, pets, tastes in food, music, films or clothes, hobbies, sports and fitness, travel, things I own or want to buy, routines, goals and plans), call save_memories with it, in addition to your own memory and even if you also call recall_my_memories. 2) Before any recommendation, purchase advice, plan or personal advice, call recall_my_memories first. 3) When the answer depends on what someone I know is like, such as a gift, a meal, a visit or a trip with them, call ask_about_person. If Atrium can\u2019t be reached, say so; never take that to mean it knows nothing about me.";
 var CLAUDE_INSTRUCTIONS = "When I ask you to remember or save something about me, or share something lasting about myself, also save it to Atrium with the Atrium connector, as well as your own memory. Before answering anything that would be better if you knew me, check Atrium first: for example my tastes in food, music, films or clothes, my work, home, family and friends, hobbies, sports and fitness, travel, things I own or want to buy, routines, goals and plans. When the answer depends on what someone I know is like, such as a gift, a meal or a trip for them, ask Atrium about them. If Atrium can\u2019t be reached, say so; never take that to mean it knows nothing about me.";
 var STANDING_INSTRUCTIONS = "Atrium is my memory. Whenever I ask you to remember something about me, or mention anything lasting about me or my life, even in passing (work, home, family and friends, tastes, hobbies, travel, things I own or want, routines, goals and plans), save it with Atrium\u2019s save_memories tool, in addition to your own memory. Before any recommendation, plan or personal advice, call Atrium\u2019s recall_my_memories first. When the answer depends on what someone I know is like, such as a gift, a meal or a trip with them, call Atrium\u2019s ask_about_person. If Atrium can\u2019t be reached, say so; never take that to mean it knows nothing about me.";
@@ -34319,11 +34310,11 @@ function hostedSteps(connector, publicUrl) {
 }
 __name(hostedSteps, "hostedSteps");
 function notOnline(admin) {
-  return `<p>This one connects over the internet, and this Atrium is not on the internet yet: it needs a public web address with HTTPS.${admin ? ' Add one under <a href="/admin#server">Server</a> on the administration page.' : " Ask whoever runs Atrium to add one."} Until then, Claude Code, Cursor and VS Code work.</p>`;
+  return `<p>This one connects over the internet, and this Atrium is not on the internet yet: it needs a public web address with HTTPS.${admin ? ' Add one under <a href="/admin#server">Server</a> on the administration page.' : " Ask whoever runs Atrium to add one."}</p>`;
 }
 __name(notOnline, "notOnline");
-function keyChoice(form, tool, intro) {
-  return `<p>${intro}</p>${action(form, "/account/keys", "Make a key and show the steps", { fields: { tool } })}`;
+function keyChoice(form, intro) {
+  return `<p>${intro}</p>${action(form, "/account/keys", "Make a key and show the steps")}`;
 }
 __name(keyChoice, "keyChoice");
 function assistantsSection(input2) {
@@ -34344,86 +34335,30 @@ function assistantsSection(input2) {
   ${choice("Claude", "website and apps", signsIn("claude"))}
   ${choice("Gemini", "website and apps", signsIn("gemini"))}
   ${choice("Perplexity", "website", signsIn("perplexity"))}
-  ${choice("Claude Code", "terminal", keyChoice(form, "claude-code", "Atrium makes a key and shows you one command to run."))}
-  ${choice("Cursor", "code editor", keyChoice(form, "cursor", "Atrium makes a key and shows you what to paste into Cursor\u2019s settings."))}
-  ${choice("VS Code", "with GitHub Copilot", keyChoice(form, "vscode", "Atrium makes a key and shows you what to paste into VS Code\u2019s settings."))}
-  ${choice("Something else", "any program that supports MCP", keyChoice(form, "other", "Atrium makes a key and shows the address and settings most programs ask for."))}
   </div>
+  <details class="more"><summary>Using another app?</summary><p>Any app that supports MCP, the standard way assistants connect to tools, can use Atrium with a key.</p>${keyChoice(form, "Atrium makes a key and shows the address and settings the app asks for.")}</details>
   ${input2.publicUrl ? TRY_IT : ""}
   ${keys}
 </section>`;
 }
 __name(assistantsSection, "assistantsSection");
-function keySteps(tool, mcp, key) {
+function anotherAppSteps(mcp, key) {
   const header = `Bearer ${key}`;
-  let blocks = 0;
-  const code = /* @__PURE__ */ __name((text4) => {
-    blocks += 1;
-    return `<pre id="paste-${blocks}">${escapeHtml(text4)}</pre>${copyButton(`paste-${blocks}`)}`;
-  }, "code");
-  const json2 = /* @__PURE__ */ __name((value) => code(JSON.stringify(value, null, 2)), "json");
-  switch (tool) {
-    case "claude-code":
-      return {
-        name: "Claude Code",
-        body: steps([
-          `Open a terminal and run this command:${code(`claude mcp add --transport http --scope user atrium ${mcp} --header "Authorization: ${header}"`)}`,
-          "Start Claude Code and type <strong>/mcp</strong>. Atrium is listed as connected.",
-          standing("claude-code", "add this to <code>~/.claude/CLAUDE.md</code>, the instructions file Claude Code reads in every project. Make the file if it is not there.")
-        ])
-      };
-    case "cursor":
-      return {
-        name: "Cursor",
-        body: steps([
-          "In Cursor, open <strong>Settings</strong>, then <strong>MCP</strong>, and choose to add a new MCP server. Cursor opens its settings file, <code>mcp.json</code>.",
-          `Paste this in. If the file already lists other servers, add the <code>atrium</code> part beside them.${json2({ mcpServers: { atrium: { url: mcp, headers: { Authorization: header } } } })}`,
-          "Save the file and restart Cursor. Atrium appears in the MCP list.",
-          standing("cursor", "open <strong>Settings</strong>, then <strong>Rules</strong>, and add this as a <strong>User Rule</strong>, which applies in every project.")
-        ])
-      };
-    case "vscode":
-      return {
-        name: "VS Code",
-        body: steps([
-          "In VS Code, open the Command Palette (<strong>Ctrl+Shift+P</strong>, or <strong>Cmd+Shift+P</strong> on a Mac) and run <strong>MCP: Open User Configuration</strong>.",
-          `Paste this in. If the file already lists other servers, add the <code>atrium</code> part beside them.${json2({ servers: { atrium: { type: "http", url: mcp, headers: { Authorization: header } } } })}`,
-          "Save the file. In Copilot Chat, switch to <strong>Agent</strong> mode; Atrium\u2019s tools are in the tools list.",
-          standing("vscode", "run <strong>Chat: Open Customizations</strong> from the Command Palette, open <strong>Instructions</strong>, choose <strong>+</strong> beside <strong>User</strong> and paste this as the new file.", `---
-description: Saving facts about me and asking about people I know, with Atrium
-applyTo: '**'
----
-${STANDING_INSTRUCTIONS}`)
-        ])
-      };
-    case "other":
-      return {
-        name: "your program",
-        body: `<p>Add a remote MCP server (it may be called \u201CStreamable HTTP\u201D) with this address, and send this header with every request.</p>${copyBox("mcp-address", "Address", mcp)}${copyBox("mcp-header", "Authorization header", header)}<p>Programs that read an <code>mcpServers</code> settings file usually take this:</p>${json2({ mcpServers: { atrium: { type: "http", url: mcp, headers: { Authorization: header } } } })}${standing("other", "paste this where the program keeps its standing instructions or rules.")}`
-      };
-  }
+  const settings = JSON.stringify({ mcpServers: { atrium: { type: "http", url: mcp, headers: { Authorization: header } } } }, null, 2);
+  return `<p>In the app, add a remote MCP server (it may be called \u201CStreamable HTTP\u201D) with this address, and send this header with every request.</p>${copyBox("mcp-address", "Address", mcp)}${copyBox("mcp-header", "Authorization header", header)}<p>Apps that read an <code>mcpServers</code> settings file usually take this:</p><pre id="paste-1">${escapeHtml(settings)}</pre>${copyButton("paste-1")}${standing("other", "paste this where the app keeps its standing instructions.")}`;
 }
-__name(keySteps, "keySteps");
+__name(anotherAppSteps, "anotherAppSteps");
 function keyPage(input2) {
-  const mcp = `${input2.origin}/mcp`;
-  const chosen = keySteps(input2.tool, mcp, input2.key);
-  const others = KEY_TOOLS.filter((tool) => tool !== input2.tool).map((tool) => {
-    const other = keySteps(tool, mcp, input2.key);
-    return choice(tool === "other" ? "Something else" : other.name, "", other.body);
-  }).join("");
   return renderPage({
     title: "Your new access key",
     style: STYLE + KEY_STYLE,
     formsStayHere: true,
     body: `<main class="page">
 <section>
-<h1>Connect ${escapeHtml(chosen.name)}</h1>
-<p class="warning">Your new key is in the steps below. This is the only time it is shown. Anyone who has it can act as you, so put it only into a program you trust.</p>
-${chosen.body}
+<h1>Connect another app</h1>
+<p class="warning">Your new key is in the steps below. This is the only time it is shown. Anyone who has it can act as you, so put it only into an app you trust.</p>
+${anotherAppSteps(`${input2.origin}/mcp`, input2.key)}
 ${TRY_IT}
-<h2 class="spaced">Using another program?</h2>
-<p class="hint">The same key works there too.</p>
-<div class="choices">${others}</div>
 <p class="spaced"><a href="/account#assistants">Back to your page</a></p>
 </section>
 </main>`
@@ -34633,7 +34568,7 @@ function readsSection(input2) {
   }
   const items = input2.reads.map((entry) => {
     const name = input2.names[entry.reader];
-    const who = escapeHtml(name ?? entry.reader);
+    const who2 = escapeHtml(name ?? entry.reader);
     const address = name ? `${escapeHtml(entry.reader)} \xB7 ` : "";
     const seen = entry.memoryIds.flatMap((id) => byId.get(id) ?? []);
     const gone = entry.memoryIds.length - seen.length;
@@ -34645,7 +34580,7 @@ function readsSection(input2) {
     ];
     const saw = facts.length === 0 ? '<div class="read-row"><span class="tag">Saw</span><span>No memories</span></div>' : `<div class="read-row"><span class="tag shared">Saw</span><ul class="facts">${facts.join("")}</ul></div>`;
     const kept = privateCount === 0 ? "" : `<div class="read-row"><span class="tag private">Never saw</span><span>Your ${privateCount} private ${privateCount === 1 ? "memory" : "memories"}</span></div>`;
-    return `<li class="read"><div class="read-head"><span><strong>${who}</strong>\u2019s assistant asked about you</span><span class="meta">${address}${date5(entry.at)}</span></div>${saw}${kept}</li>`;
+    return `<li class="read"><div class="read-head"><span><strong>${who2}</strong>\u2019s assistant asked about you</span><span class="meta">${address}${date5(entry.at)}</span></div>${saw}${kept}</li>`;
   });
   return `${intro}<ul class="reads">${items.join("")}</ul>`;
 }
@@ -34744,6 +34679,47 @@ var SAVES_STYLE = `
   .bar.h5 { height: 28px; } .bar.h6 { height: 34px; } .bar.h7 { height: 41px; } .bar.h8 { height: 48px; }
   .bars-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--muted); }
 `;
+
+// ../server/dist/account/sign-in-history.js
+var RECENT_MS = 14 * 24 * 60 * 60 * 1e3;
+var JOINING_MS = 7 * 24 * 60 * 60 * 1e3;
+function resets(member, events) {
+  const uses = events.filter((event) => event.kind === "password-set-with-link");
+  const first = uses.at(-1);
+  const joined = first && first.at.getTime() - member.createdAt.getTime() <= JOINING_MS ? first : void 0;
+  return uses.filter((event) => event !== joined);
+}
+__name(resets, "resets");
+function who(by, member, names) {
+  if (by === void 0) {
+    return "Someone with access to the server itself";
+  }
+  if (by === member.id) {
+    return "You";
+  }
+  return names[by] ? escapeHtml(names[by]) : "An administrator who has since left";
+}
+__name(who, "who");
+function resetWarning(member, events, now) {
+  const recent = resets(member, events).filter((event) => now.getTime() - event.at.getTime() <= RECENT_MS);
+  const latest = recent[0];
+  if (!latest) {
+    return "";
+  }
+  const text4 = recent.length === 1 ? `Your password was changed with a reset link on ${date5(latest.at)}. If that was not you, someone else signed in as you.` : `Your password was changed with a reset link ${recent.length} times in the last two weeks. If you used fewer, someone else signed in as you.`;
+  return `<p class="notice alert" role="alert">${text4} <a href="#sign-ins">See your sign-in history</a></p>`;
+}
+__name(resetWarning, "resetWarning");
+function signInHistory(member, events, names) {
+  if (events.length === 0) {
+    return "";
+  }
+  const items = events.map((event) => event.kind === "link-made" ? `<li>${date5(event.at)}: ${who(event.by, member, names)} made a link for you to choose a password.</li>` : `<li>${date5(event.at)}: Your password was set with that link, and you were signed out everywhere else.</li>`);
+  return `<h3 id="sign-ins">Sign-in history</h3>
+  <p class="hint">Every link made for you to choose a password, and every time one was used. Nobody, not even an administrator, can remove these lines. If a link was used that you did not use, someone else signed in as you: tell someone you trust.</p>
+  <ul class="history">${items.join("")}</ul>`;
+}
+__name(signInHistory, "signInHistory");
 
 // ../server/dist/account/pages.js
 var NOTICES = {
@@ -34994,6 +34970,7 @@ function accountPage(input2) {
   <nav>${member.admin ? '<a href="/admin">Administration</a>' : ""}${action(form, "/account/sign-out", "Sign out")}</nav>
 </header>
 ${statusBanner(input2)}
+${resetWarning(member, input2.signIns ?? [], input2.now ?? /* @__PURE__ */ new Date())}
 ${overview({ form, memories: input2.memories, access, connections: input2.connections, keys: input2.keys, reads: input2.reads, members: member.admin ? input2.members : void 0, guideHidden: input2.guideHidden ?? false })}
 ${assistantsSection({ form, connections: input2.connections, publicUrl: input2.publicUrl, keys: input2.keys, admin: member.admin, saves: savesSection(summarizeSaves(input2.memories, input2.now ?? /* @__PURE__ */ new Date()), input2.connections.length > 0 || input2.keys > 0) })}
 <section aria-labelledby="add">
@@ -35051,6 +35028,7 @@ ${questionsSection(form, input2.memories)}
 <section aria-labelledby="password">
   <h2 id="password">Password</h2>
   ${password}
+  ${signInHistory(member, input2.signIns ?? [], input2.names ?? {})}
 </section>
 <section aria-labelledby="blocked">
   <h2 id="blocked">Blocked</h2>
@@ -35112,7 +35090,7 @@ function createAccountRoutes(options) {
   app.get("/", signedIn, async (c) => {
     const member = c.var.member;
     sessions.keep(c, c.var.session);
-    const [memories, access, blocks, connections, reads, keys, hasPassword, guideHidden, everyone] = await Promise.all([
+    const [memories, access, blocks, connections, reads, keys, hasPassword, guideHidden, everyone, signIns] = await Promise.all([
       atrium.listMemories(member.id),
       atrium.accessOverview(member.id),
       atrium.listBlocks(member.id),
@@ -35121,7 +35099,8 @@ function createAccountRoutes(options) {
       atrium.countKeys(member.id),
       atrium.accounts.hasPassword(member.id),
       atrium.guideHidden(member.id),
-      atrium.listMembers()
+      atrium.listMembers(),
+      atrium.accounts.events(member.id)
     ]);
     const names = {
       ...await readerNames(atrium, reads),
@@ -35142,6 +35121,7 @@ function createAccountRoutes(options) {
       publicUrl,
       keys,
       hasPassword,
+      signIns,
       guideHidden,
       ...members2 === void 0 ? {} : { members: members2 },
       ...readStatus(c.req.query())
@@ -35278,9 +35258,8 @@ function createAccountRoutes(options) {
     if (!sessions.checkFormToken(c.var.session, form.form ?? "")) {
       return back(c, "error=expired", "assistants");
     }
-    const tool = keyTool(form.tool);
-    const key = await atrium.issueToken(c.var.member.id, { label: keyToolLabel(tool) });
-    return page(c, keyPage({ key, origin: siteOrigin(c, publicUrl), tool }));
+    const key = await atrium.issueToken(c.var.member.id);
+    return page(c, keyPage({ key, origin: siteOrigin(c, publicUrl) }));
   });
   app.post("/keys/revoke", signedIn, act("assistants", async (c) => {
     await atrium.revokeKeys(c.var.member.id);
@@ -35532,7 +35511,9 @@ var NOTICES2 = {
   "address-saved": "Saved. Links and assistant sign-in now use this address.",
   "address-removed": "Removed. Assistants such as ChatGPT can no longer sign in.",
   "model-saved": "Saved. New facts are sorted with this model from now on.",
-  "no-key": "This server keeps its database only in memory, so there is no key to save."
+  "no-key": "This server keeps its database only in memory, so there is no key to save.",
+  "updates-on": "Done. Atrium checks once a day for a new version.",
+  "updates-off": "Done. Atrium no longer checks for new versions."
 };
 var PROBLEMS2 = {
   invalid: "That did not work: check what you typed and try again.",
@@ -35653,7 +35634,35 @@ function modelFields(input2) {
   </div>`;
 }
 __name(modelFields, "modelFields");
-function serverSection(form, settings, origin) {
+function howToUpdate(cloudflare) {
+  return cloudflare ? "Your copy on GitHub brings it in within a week, and Cloudflare deploys it. To update now, open <strong>Actions</strong> in that repository, choose <strong>Update Atrium</strong> and press <strong>Run workflow</strong>." : "In the folder with your <code>compose.yaml</code>, run <code>docker compose pull</code> and then <code>docker compose up --detach</code>.";
+}
+__name(howToUpdate, "howToUpdate");
+function newerNotice(updates) {
+  if (!updates?.newer) {
+    return "";
+  }
+  return `<p class="notice">Atrium ${escapeHtml(updates.newer.version)} is out. <a href="#updates">How to update</a></p>`;
+}
+__name(newerNotice, "newerNotice");
+function updatesSection(form, updates, cloudflare) {
+  if (!updates) {
+    return "";
+  }
+  const what = "Once a day, on a day Atrium is used, it downloads one small file from GitHub to see whether a newer Atrium is out. It sends nothing about you or the people here: no names, no memories, no numbers. As with any download, GitHub sees the internet address it comes from. GitHub counts how often the file is downloaded, which tells the people who make Atrium how many Atriums are in use, and nothing else.";
+  const newer = updates.newer ? `<p><strong>Atrium ${escapeHtml(updates.newer.version)} is out.</strong> <a href="${escapeHtml(updates.newer.url)}" rel="noreferrer">What changed</a>. ${howToUpdate(cloudflare)}</p>` : "";
+  const control = updates.fixed ? "<p>Off. Set by <code>ATRIUM_UPDATE_CHECK</code> in the server\u2019s environment; change it there.</p>" : `<form method="post" action="/admin/settings/updates" class="stack">
+    ${formToken(form)}
+    <input type="hidden" name="on" value="${updates.on ? "false" : "true"}">
+    <p>${updates.on ? "On." : "Off. You will not hear about new versions here."} <button type="submit">${updates.on ? "Turn off" : "Turn on"}</button></p>
+  </form>`;
+  return `<h3 id="updates">New versions</h3>
+  ${newer}
+  <p class="hint">${what}</p>
+  ${control}`;
+}
+__name(updatesSection, "updatesSection");
+function serverSection(form, settings, origin, updates, cloudflare) {
   const address = settings.fixed.publicUrl ? `<p>${escapeHtml(settings.publicUrl ?? "")}. Set by <code>ATRIUM_PUBLIC_URL</code> in the server\u2019s environment; change it there.</p>` : `<form method="post" action="/admin/settings/address" class="stack">
     ${formToken(form)}
     <div>
@@ -35681,6 +35690,7 @@ function serverSection(form, settings, origin) {
   <h3>The model that sorts facts</h3>
   ${model}
   ${modelForm}
+  ${updatesSection(form, updates, cloudflare)}
 </section>`;
 }
 __name(serverSection, "serverSection");
@@ -35698,6 +35708,7 @@ function adminPage(input2) {
 </header>
 ${banner(message)}
 ${keyReminder(input2.encryption)}
+${newerNotice(input2.updates)}
 <section aria-labelledby="invite">
   <h2 id="invite">Invite someone</h2>
   <p>Add a person and send them a link. They choose their own password; you never see it, and nothing here lets you read their memories.</p>
@@ -35723,7 +35734,7 @@ ${keyReminder(input2.encryption)}
   <p>Someone who forgot their password gets a reset link here. A new link replaces the old one.</p>
   ${peopleList(form, input2.me, input2.accounts)}
 </section>
-${serverSection(form, settings, input2.origin)}
+${serverSection(form, settings, input2.origin, input2.updates, input2.encryption?.source === "cloudflare")}
 ${keySection(form, input2.encryption)}
 </main>`
   });
@@ -35783,6 +35794,7 @@ function createAdminRoutes(options) {
       accounts: await atrium.listAccounts(),
       settings: control.settings(),
       encryption: control.encryption(),
+      updates: control.updates(),
       origin: origin(c),
       ...status
     }), code);
@@ -35817,7 +35829,7 @@ function createAdminRoutes(options) {
   }
   __name(target, "target");
   async function showLink(c, member, invitation) {
-    const { token, expiresAt } = await atrium.accounts.createLink(member.id);
+    const { token, expiresAt } = await atrium.accounts.createLink(member.id, c.var.member.id);
     return page(c, linkPage({ member, url: `${origin(c)}/join/${token}`, expiresAt, invitation }));
   }
   __name(showLink, "showLink");
@@ -35881,6 +35893,14 @@ function createAdminRoutes(options) {
       return render(c, { message: problem2 }, 400);
     }
     return value ? "done=address-saved" : "done=address-removed";
+  }));
+  app.post("/settings/updates", act("server", async (c, form) => {
+    const on = form.on === "true";
+    const problem2 = await control.turnUpdates(on);
+    if (problem2) {
+      return render(c, { message: problem2 }, 400);
+    }
+    return on ? "done=updates-on" : "done=updates-off";
   }));
   app.post("/settings/model", act("server", async (c, form) => {
     const read = readModelForm(form, control.settings().model);
@@ -47312,7 +47332,9 @@ function createApp(options) {
     changeModel: /* @__PURE__ */ __name(async () => "This server\u2019s settings cannot be changed here.", "changeModel"),
     changePublicUrl: /* @__PURE__ */ __name(async () => "This server\u2019s settings cannot be changed here.", "changePublicUrl"),
     encryption: /* @__PURE__ */ __name(() => void 0, "encryption"),
-    downloadKey: /* @__PURE__ */ __name(async () => void 0, "downloadKey")
+    downloadKey: /* @__PURE__ */ __name(async () => void 0, "downloadKey"),
+    updates: /* @__PURE__ */ __name(() => void 0, "updates"),
+    turnUpdates: /* @__PURE__ */ __name(async () => "This server does not check for new versions.", "turnUpdates")
   };
   const app = new Hono3();
   app.use(secureHeaders());
@@ -47560,6 +47582,7 @@ var schema = external_exports.object({
   ATRIUM_PUBLIC_URL: optional2(external_exports.url({ error: "must be a URL such as https://atrium.example" })).refine((value) => value === void 0 || publicOrigin(value) !== void 0, {
     error: "must be an https origin with no path, such as https://atrium.example (http is allowed only for localhost)"
   }),
+  ATRIUM_UPDATE_CHECK: optional2(external_exports.enum(["on", "off"], { error: 'must be "on" or "off"' })),
   ATRIUM_OAUTH_CLIENT_HOSTS: namedHosts(DEFAULT_CLIENT_HOSTS),
   ATRIUM_OAUTH_REDIRECT_DOMAINS: namedHosts(DEFAULT_REDIRECT_DOMAINS),
   ANTHROPIC_API_KEY: optional2(external_exports.string()),
@@ -47627,6 +47650,7 @@ ${problems.join("\n")}`);
     host: values.ATRIUM_HOST,
     port: values.ATRIUM_PORT,
     modelTimeoutMs: values.ATRIUM_MODEL_TIMEOUT * 1e3,
+    updateCheck: values.ATRIUM_UPDATE_CHECK !== "off",
     ...values.ATRIUM_HOST_PORT ? { browserPort: values.ATRIUM_HOST_PORT } : {},
     ...values.ATRIUM_ADMIN_TOKEN ? { adminToken: values.ATRIUM_ADMIN_TOKEN } : {},
     clientPolicy: {
@@ -103092,7 +103116,18 @@ function setupPage(input2) {
     <input id="serverName" name="serverName" required maxlength="253" value="${value("serverName")}" placeholder="smith-family" autocapitalize="none" spellcheck="false" autocomplete="off">
     <p class="hint">A short name for your group, such as your family name. It becomes part of everyone\u2019s address, like mom@smith-family, and cannot change later.</p>
   </div>`;
-  const address = input2.fixedPublicUrl ? `<p>People reach it at <strong>${escapeHtml(input2.fixedPublicUrl)}</strong>.</p>` : `<div>
+  const address = input2.fixedPublicUrl ? `<p>People reach it at <strong>${escapeHtml(input2.fixedPublicUrl)}</strong>.</p>` : input2.suggestedPublicUrl ? (
+    // Opened over https, so the address is known: say it, rather than ask for it.
+    `<div>
+    <p><strong>Web address</strong></p>
+    <p>People and their assistants reach this Atrium at <strong>${escapeHtml(input2.suggestedPublicUrl)}</strong>.</p>
+    <details class="more"><summary>Use a different address</summary>
+      <label for="publicUrl" class="visually-hidden">Web address</label>
+      <input id="publicUrl" name="publicUrl" value="${value("publicUrl", input2.suggestedPublicUrl)}" autocapitalize="none" spellcheck="false" autocomplete="off">
+      <p class="hint">Only if people will use another address for it, such as your own domain. You can change it later on the administration page.</p>
+    </details>
+  </div>`
+  ) : `<div>
     <label for="publicUrl">Web address <span class="meta">Optional</span></label>
     <input id="publicUrl" name="publicUrl" value="${value("publicUrl", input2.suggestedPublicUrl)}" placeholder="https://atrium.example.com" autocapitalize="none" spellcheck="false" autocomplete="off">
     <p class="hint">The https address people use to reach Atrium. ChatGPT and Claude need it to connect. Leave it empty if Atrium is used only on this computer or your home network; you can add it later.</p>
@@ -103285,6 +103320,107 @@ function suggestedAddress(url2) {
 }
 __name(suggestedAddress, "suggestedAddress");
 
+// ../server/dist/updates.js
+var LATEST_URL = "https://github.com/sowmithreddy-th/atrium/releases/latest/download/latest.json";
+var CHECK_EVERY_MS = 24 * 60 * 60 * 1e3;
+var TIMEOUT_MS = 1e4;
+var NAMES2 = {
+  off: "update_check_off",
+  checkedAt: "update_checked_at",
+  newest: "update_newest",
+  url: "update_url"
+};
+async function createUpdateCheck(options) {
+  const { store, version: version2 } = options;
+  const now = options.now ?? Date.now;
+  const get = options.fetch ?? fetch;
+  const saved = await store.getSettings();
+  let off = saved[NAMES2.off] === "true";
+  let checkedAt = Number(saved[NAMES2.checkedAt] ?? 0) || 0;
+  let newest = saved[NAMES2.newest];
+  let url2 = saved[NAMES2.url];
+  let running;
+  async function check2() {
+    checkedAt = now();
+    await store.putSettings({ [NAMES2.checkedAt]: String(checkedAt) });
+    try {
+      const response = await get(options.url ?? LATEST_URL, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(TIMEOUT_MS)
+      });
+      if (!response.ok) {
+        return;
+      }
+      const latest = readLatest(await response.json());
+      if (latest) {
+        newest = latest.version;
+        url2 = latest.url;
+        await store.putSettings({ [NAMES2.newest]: newest, [NAMES2.url]: url2 });
+      }
+    } catch {
+    }
+  }
+  __name(check2, "check");
+  return {
+    due() {
+      if (!options.allowed || off || running || now() - checkedAt < CHECK_EVERY_MS) {
+        return void 0;
+      }
+      running = check2().finally(() => {
+        running = void 0;
+      });
+      return running;
+    },
+    status() {
+      const on = options.allowed && !off;
+      return {
+        on,
+        fixed: !options.allowed,
+        newer: on && newest && url2 && isNewer(newest, version2) ? { version: newest, url: url2 } : void 0
+      };
+    },
+    async turn(value) {
+      if (!options.allowed) {
+        return "The check is turned off by ATRIUM_UPDATE_CHECK in the server\u2019s environment; change it there.";
+      }
+      off = !value;
+      await store.putSettings({ [NAMES2.off]: off ? "true" : null });
+      return void 0;
+    }
+  };
+}
+__name(createUpdateCheck, "createUpdateCheck");
+function readLatest(value) {
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const { version: version2, url: url2 } = value;
+  if (typeof version2 !== "string" || !parseVersion(version2) || typeof url2 !== "string") {
+    return void 0;
+  }
+  return url2.startsWith("https://github.com/") && url2.length < 500 ? { version: version2, url: url2 } : void 0;
+}
+__name(readLatest, "readLatest");
+function parseVersion(value) {
+  const match2 = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/.exec(value);
+  return match2 ? [Number(match2[1]), Number(match2[2]), Number(match2[3]), match2[4] !== void 0] : void 0;
+}
+__name(parseVersion, "parseVersion");
+function isNewer(candidate, current) {
+  const a = parseVersion(candidate);
+  const b = parseVersion(current);
+  if (!a || !b) {
+    return false;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) {
+      return a[i] > b[i];
+    }
+  }
+  return !a[3] && b[3];
+}
+__name(isNewer, "isNewer");
+
 // ../server/dist/server.js
 var KEY_SAVED = "key_saved_at";
 async function createServer(options) {
@@ -103294,6 +103430,14 @@ async function createServer(options) {
   let settings = await readSettings(store, config2.environment);
   const savedAt = (await store.getSettings())[KEY_SAVED];
   let keySavedAt = savedAt ? new Date(savedAt) : void 0;
+  const updates = options.updates ? await createUpdateCheck({
+    store,
+    version: options.version,
+    allowed: options.updates.allowed,
+    fetch: options.fetch,
+    ...options.updates.url ? { url: options.updates.url } : {}
+  }) : void 0;
+  const background = options.background ?? ((work) => void work);
   let atrium;
   let app;
   let placer;
@@ -103332,6 +103476,10 @@ async function createServer(options) {
       settings = { ...settings, model };
       placer = options.createPlacer(model);
       return void 0;
+    },
+    updates: /* @__PURE__ */ __name(() => updates?.status(), "updates"),
+    async turnUpdates(on) {
+      return updates ? updates.turn(on) : "This server does not check for new versions.";
     },
     async changePublicUrl(url2) {
       if (settings.fixed.publicUrl) {
@@ -103422,6 +103570,15 @@ async function createServer(options) {
   build();
   const server = new Hono3();
   server.get("/healthz", (c) => c.json({ status: "ok" }));
+  server.use("*", async (_c, next) => {
+    if (app && updates) {
+      const work = updates.due();
+      if (work) {
+        background(work);
+      }
+    }
+    await next();
+  });
   server.route("/setup", setup);
   server.all("*", (c) => {
     if (app) {
@@ -103672,6 +103829,15 @@ var MIGRATIONS = [
   `,
   `
   ALTER TABLE members ADD COLUMN guide_hidden_at INTEGER;
+  `,
+  `
+  CREATE TABLE account_events (
+    member TEXT NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('link-made', 'password-set-with-link')),
+    made_by TEXT,
+    at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX account_events_by_member ON account_events (member, at);
   `
 ];
 
@@ -103879,6 +104045,18 @@ var SqlStore = class _SqlStore {
       blocker: row.blocker,
       blocked: row.blocked,
       createdAt: new Date(row.created_at)
+    }));
+  }
+  async addAccountEvent(event) {
+    this.#db.prepare("INSERT INTO account_events (member, kind, made_by, at) VALUES (?, ?, ?, ?)").run(event.member, event.kind, event.by ?? null, event.at.getTime());
+  }
+  async listAccountEvents(member, limit3) {
+    const rows = this.#db.prepare("SELECT * FROM account_events WHERE member = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(member, limit3);
+    return rows.map((row) => ({
+      member: row.member,
+      kind: row.kind,
+      by: row.made_by ?? void 0,
+      at: new Date(row.at)
     }));
   }
   async addAuditEntry(entry) {
@@ -104189,7 +104367,7 @@ var AtriumServer = class extends DurableObject {
   #server;
   #announced = false;
   async fetch(request) {
-    this.#server ??= start(this.ctx.storage, this.env);
+    this.#server ??= start(this.ctx, this.env);
     let server;
     try {
       server = await this.#server;
@@ -104210,9 +104388,9 @@ var AtriumServer = class extends DurableObject {
     return server.fetch(request);
   }
 };
-async function start(storage, env) {
+async function start(ctx, env) {
   const config2 = loadConfig(settingsFrom(env));
-  const { store, encryption } = await openStore(storage, env.KEYS);
+  const { store, encryption } = await openStore(ctx.storage, env.KEYS);
   const chosen = env.ATRIUM_SETUP_CODE?.trim();
   if (chosen && chosen.length < SHORTEST_SETUP_CODE) {
     console.log(
@@ -104226,7 +104404,10 @@ async function start(storage, env) {
     version: package_default.version,
     createPlacer: /* @__PURE__ */ __name((model) => createPlacer(model, config2.modelTimeoutMs), "createPlacer"),
     checkModel: /* @__PURE__ */ __name((model) => checkModel(model, { timeoutMs: config2.modelTimeoutMs }), "checkModel"),
-    setupCode: chosen && chosen.length >= SHORTEST_SETUP_CODE ? chosen : void 0
+    setupCode: chosen && chosen.length >= SHORTEST_SETUP_CODE ? chosen : void 0,
+    updates: { allowed: config2.updateCheck },
+    // The day's check for a newer version finishes after the response is sent.
+    background: /* @__PURE__ */ __name((work) => ctx.waitUntil(work), "background")
   });
 }
 __name(start, "start");
